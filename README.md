@@ -7,7 +7,7 @@ Todoist Compare is a minimal, members-only board: each person's name sits above 
 ## Features
 
 - **Day and week views** that track each person's own daily and weekly goals, in their own timezone
-- **History and streaks:** beside each person, the last 7 days (Day view) or last 7 weeks (Week view) on one side, and all-time tasks completed, current goal streak and longest goal streak on the other
+- **History and streaks:** a panel on the left lists everyone's last 7 days (Day view) or last 7 weeks (Week view) side by side, and a panel on the right compares everyone's all-time tasks completed, current goal streak and longest goal streak
 - **Speech-bubble comments:** hover over your own name and click 💬+ to leave a comment above it. Click the text to edit it; clear it and click away, or right-click and choose Delete, to remove it. Bubbles at either end of a row open outward, and anyone in the middle gets one straight above
 - **Zero setup for goals:** they come straight from each person's Todoist productivity settings
 - **Choose what counts:** pick which projects count toward your numbers (say, school and work but not chores); sub-projects follow their parent, and new projects count by default
