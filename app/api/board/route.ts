@@ -22,5 +22,5 @@ export async function GET(req: NextRequest) {
     if (uid) res.cookies.delete(SESSION_COOKIE); // stale cookie from someone who left
     return res;
   }
-  return NextResponse.json({ joined: true, me: me.name, people: await board(), version, ...settings });
+  return NextResponse.json({ joined: true, me: me.name, people: await board(new Date(), uid!), version, ...settings });
 }

@@ -16,3 +16,10 @@ export function weekStart(date: string, startDay = 1): string {
   d.setUTCDate(d.getUTCDate() - ((isoDow - startDay + 7) % 7));
   return d.toISOString().slice(0, 10);
 }
+
+/** `date` (YYYY-MM-DD) moved by `n` days. */
+export function addDays(date: string, n: number): string {
+  const d = new Date(date + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
