@@ -1,8 +1,109 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 type Stat = { done: number; goal: number };
-type Person = { id: string; name: string; day: Stat; week: Stat };
+type Period = { date: string; done: number | null };
+type Streaks = { current: number; longest: number };
+type Person = {
+  id: string; name: string; me: boolean; comment: string | null; day: Stat; week: Stat;
+  history: { day: Period[]; week: Period[] };
+  stats: { allTime: number | null; day: Streaks; week: Streaks };
+};
+type Side = "left" | "center" | "right";
+const COMMENT_MAX = 200;
+
+const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function label(date: string, view: "day" | "week", last: boolean): string {
+  if (last) return view === "day" ? "Today" : "This week";
+  const d = new Date(date + "T00:00:00Z");
+  return view === "day" ? `${DOW[d.getUTCDay()]} ${d.getUTCDate()}` : `${MON[d.getUTCMonth()]} ${d.getUTCDate()}`;
+}
+const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
+
+/** Past days (or weeks), oldest first, ending with today (or this week). */
+function History({ items, goal, view }: { items: Period[]; goal: number; view: "day" | "week" }) {
+  const max = Math.max(goal, ...items.map((i) => i.done ?? 0), 1);
+  return (
+    <div className="side hist" aria-label={view === "day" ? "Last 7 days" : "Last 7 weeks"}>
+      <div className="side-title">{view === "day" ? "Last 7 days" : "Last 7 weeks"}</div>
+      {items.map((it, i) => {
+        const last = i === items.length - 1;
+        const hit = goal > 0 && (it.done ?? 0) >= goal;
+        return (
+          <div key={it.date} className={`hrow${last ? " now" : ""}${hit ? " hit" : ""}`}>
+            <span className="hlabel">{label(it.date, view, last)}</span>
+            <span className="hbar"><span style={{ width: `${((it.done ?? 0) / max) * 100}%` }} /></span>
+            <span className="hnum">{it.done ?? "–"}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function Stats({ stats, view }: { stats: Person["stats"]; view: "day" | "week" }) {
+  const s = stats[view];
+  const unit = view === "day" ? "day" : "week";
+  return (
+    <div className="side stats">
+      <div className="stat"><div className="snum">{stats.allTime ?? "–"}</div><div className="slabel">all-time tasks</div></div>
+      <div className="stat"><div className="snum">{plural(s.current, unit)}</div><div className="slabel">current streak</div></div>
+      <div className="stat"><div className="snum">{plural(s.longest, unit)}</div><div className="slabel">longest streak</div></div>
+    </div>
+  );
+}
+
+/**
+ * A speech bubble above a name. Your own is editable: click the text to edit, clear it and
+ * click away to delete it, or right-click it for Delete. Others' bubbles are read-only.
+ */
+function Bubble({ text, side, mine, startEditing, onSave, onMenu, onDone }: {
+  text: string; side: Side; mine: boolean; startEditing: boolean;
+  onSave: (t: string) => void; onMenu: (e: React.MouseEvent) => void; onDone: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  // Keep the text in sync with the board, except while you're typing in it.
+  useEffect(() => {
+    const el = ref.current;
+    if (el && document.activeElement !== el && el.textContent !== text) el.textContent = text;
+  }, [text]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!startEditing || !el) return;
+    el.focus();
+    const r = document.createRange(); r.selectNodeContents(el); r.collapse(false);
+    const sel = window.getSelection(); sel?.removeAllRanges(); sel?.addRange(r);
+  }, [startEditing]);
+
+  return (
+    <div className={`bubble ${side}${mine ? " mine" : ""}`} onContextMenu={mine ? onMenu : undefined}>
+      <div
+        ref={ref}
+        className="btext"
+        contentEditable={mine ? "plaintext-only" : false}
+        suppressContentEditableWarning
+        role={mine ? "textbox" : undefined}
+        aria-label={mine ? "Your comment" : undefined}
+        data-placeholder="Say something…"
+        onBeforeInput={(e) => {
+          const el = e.currentTarget;
+          const adding = (e as unknown as { data?: string }).data ?? "";
+          if ((el.textContent ?? "").length + adding.length > COMMENT_MAX) e.preventDefault();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.currentTarget.blur(); }
+          if (e.key === "Escape") { e.currentTarget.textContent = text; e.currentTarget.blur(); }
+        }}
+        onBlur={(e) => {
+          const next = (e.currentTarget.textContent ?? "").trim().slice(0, COMMENT_MAX);
+          if (next !== text) onSave(next);
+          onDone();
+        }}
+      />
+    </div>
+  );
+}
 type Project = { id: string; name: string; parentId: string | null };
 
 /** Projects in Todoist order, with each one's nesting depth. */
@@ -27,6 +128,10 @@ export default function Home() {
   const [me, setMe] = useState("");
   const [setup, setSetup] = useState<{ name: string; projects: Project[] } | null>(null);
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
+  const [adding, setAdding] = useState(false); // your empty bubble is open, waiting for text
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [sides, setSides] = useState<Record<string, Side>>({});
+  const boardRef = useRef<HTMLDivElement>(null);
 
   const version = useRef<string | null>(null);
   const lastFull = useRef(0);
@@ -101,6 +206,48 @@ export default function Home() {
     if (j.setup) loadSetup(); else load();
   }
 
+  // Bubbles at either end of a row open outward; anyone in the middle gets one straight above.
+  useLayoutEffect(() => {
+    const measure = () => {
+      const el = boardRef.current;
+      if (!el) return;
+      const cards = [...el.querySelectorAll<HTMLElement>("[data-pid]")];
+      const rows = new Map<number, HTMLElement[]>();
+      for (const c of cards) {
+        const top = Math.round(c.offsetTop / 10);
+        rows.set(top, [...(rows.get(top) ?? []), c]);
+      }
+      const next: Record<string, Side> = {};
+      for (const row of rows.values()) {
+        row.sort((a, b) => a.offsetLeft - b.offsetLeft);
+        row.forEach((c, i) => {
+          next[c.dataset.pid!] = row.length < 2 ? "center" : i === 0 ? "left" : i === row.length - 1 ? "right" : "center";
+        });
+      }
+      setSides((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [people, joined, setup]);
+
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    window.addEventListener("click", close);
+    window.addEventListener("scroll", close, true);
+    return () => { window.removeEventListener("click", close); window.removeEventListener("scroll", close, true); };
+  }, [menu]);
+
+  async function saveComment(text: string) {
+    setPeople((ps) => ps.map((p) => (p.me ? { ...p, comment: text || null } : p)));
+    const r = await fetch("/api/comment", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }),
+    });
+    if (!r.ok) setMsg("Couldn't save your comment.");
+    load();
+  }
+
   async function leaveBoard() {
     if (!window.confirm("Leave the board? Your name will be removed and you won't see anyone else until you join again.")) return;
     await fetch("/api/leave", { method: "POST" });
@@ -167,18 +314,54 @@ export default function Home() {
         <button className={view === "week" ? "on" : ""} onClick={() => setView("week")}>Week</button>
       </div>
 
-      <div className="board">
+      <div className="board" ref={boardRef}>
         {people.map((p) => {
           const s = p[view];
           const hit = s.goal > 0 && s.done >= s.goal;
+          const side = sides[p.id] ?? "center";
+          const showBubble = Boolean(p.comment) || (p.me && adding);
           return (
-            <div key={p.id} className={`person${hit ? " hit" : ""}`}>
-              <div className="name">{p.name}</div>
-              <div className="count">{s.done}<span className="goal"> / {s.goal}</span></div>
+            <div key={p.id} data-pid={p.id} className={`person${hit ? " hit" : ""}`}>
+              <History items={p.history[view]} goal={s.goal} view={view} />
+              <div className="main">
+                <div className={`who${p.me ? " me" : ""}`}>
+                  {showBubble && (
+                    <Bubble
+                      text={p.comment ?? ""}
+                      side={side}
+                      mine={p.me}
+                      startEditing={p.me && adding}
+                      onSave={saveComment}
+                      onDone={() => setAdding(false)}
+                      onMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY }); }}
+                    />
+                  )}
+                  {p.me && !showBubble && (
+                    <button className="add" title="Add a comment" aria-label="Add a comment" onClick={() => setAdding(true)}>
+                      💬<span>+</span>
+                    </button>
+                  )}
+                  <div className="name">{p.name}</div>
+                </div>
+                <div className="count">{s.done}<span className="goal"> / {s.goal}</span></div>
+              </div>
+              <Stats stats={p.stats} view={view} />
             </div>
           );
         })}
       </div>
+
+      {menu && (
+        <div className="menu" style={{ left: menu.x, top: menu.y }} onClick={(e) => e.stopPropagation()}>
+          <button onClick={() => {
+            setMenu(null);
+            const el = document.querySelector<HTMLElement>(".bubble.mine .btext");
+            if (el && document.activeElement === el) { el.textContent = ""; el.blur(); } // its blur deletes it
+            else { setAdding(false); saveComment(""); }
+          }}>Delete comment</button>
+        </div>
+      )}
+      {msg && <p className="msg">{msg}</p>}
 
       <div className="foot">
         <a className="link" href={`/api/auth/start?${new URLSearchParams({ name: me })}`}>Change projects</a>

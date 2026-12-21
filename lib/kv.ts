@@ -29,8 +29,9 @@ export async function run(cmds: Cmd[]): Promise<unknown[]> {
 }
 
 // ---- local file fallback (development only) ----
+const isHash = (v: unknown) => typeof v === "object" && v !== null && !Array.isArray(v);
 const FILE = path.join(process.cwd(), ".data", "kv.json");
-type Entry = { v: string | string[]; exp?: number };
+type Entry = { v: string | string[] | Record<string, string>; exp?: number };
 
 async function local(cmds: Cmd[]): Promise<unknown[]> {
   let db: Record<string, Entry> = {};
@@ -73,6 +74,21 @@ async function local(cmds: Cmd[]): Promise<unknown[]> {
         db[k] = { v: [...s] };
         return s.size;
       }
+      case "HSET": {
+        const h = isHash(db[k]?.v) ? (db[k].v as Record<string, string>) : {};
+        let added = 0;
+        for (let i = 0; i + 1 < args.length; i += 2) { if (!(String(args[i]) in h)) added++; h[String(args[i])] = String(args[i + 1]); }
+        db[k] = { v: h, exp: db[k]?.exp };
+        return added;
+      }
+      case "HINCRBY": {
+        const h = isHash(db[k]?.v) ? (db[k].v as Record<string, string>) : {};
+        const n = Number(h[String(args[0])] ?? 0) + Number(args[1]);
+        h[String(args[0])] = String(n);
+        db[k] = { v: h, exp: db[k]?.exp };
+        return n;
+      }
+      case "HGETALL": return isHash(db[k]?.v) ? Object.entries(db[k].v).flat() : [];
       case "SMEMBERS": return Array.isArray(db[k]?.v) ? db[k].v : [];
       case "LPUSH": {
         const l = Array.isArray(db[k]?.v) ? (db[k].v as string[]) : [];
