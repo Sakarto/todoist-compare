@@ -248,11 +248,12 @@ export default function Home() {
         row.sort((a, b) => a.offsetLeft - b.offsetLeft);
         row.forEach((c, i) => {
           let side: Side = row.length < 2 ? "center" : i === 0 ? "left" : i === row.length - 1 ? "right" : "center";
-          // On a narrow screen, keep the bubble on screen: open straight up if the side has no room.
+                    // Keep it inside the board's own column, so it never covers the side panels or runs off screen.
           const r = c.getBoundingClientRect();
+          const box = el.getBoundingClientRect();
           const mid = r.left + r.width / 2;
-          if (side === "left" && mid - BUBBLE_MAX < 8) side = "center";
-          if (side === "right" && mid + BUBBLE_MAX > window.innerWidth - 8) side = "center";
+          if (side === "left" && mid - BUBBLE_MAX < Math.max(box.left, 8)) side = "center";
+          if (side === "right" && mid + BUBBLE_MAX > Math.min(box.right, window.innerWidth - 8)) side = "center";
           next[c.dataset.pid!] = side;
         });
       }
