@@ -11,6 +11,7 @@ type Person = {
 };
 type Side = "left" | "center" | "right";
 const COMMENT_MAX = 200;
+const BUBBLE_MAX = 210; // px, matches .bubble max-width
 
 const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -19,38 +20,63 @@ function label(date: string, view: "day" | "week", last: boolean): string {
   const d = new Date(date + "T00:00:00Z");
   return view === "day" ? `${DOW[d.getUTCDay()]} ${d.getUTCDate()}` : `${MON[d.getUTCMonth()]} ${d.getUTCDate()}`;
 }
-const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
 
-/** Past days (or weeks), oldest first, ending with today (or this week). */
-function History({ items, goal, view }: { items: Period[]; goal: number; view: "day" | "week" }) {
-  const max = Math.max(goal, ...items.map((i) => i.done ?? 0), 1);
+/** Everyone's last 7 days (or weeks), oldest at the top, today (or this week) at the bottom. */
+function HistoryPanel({ people, view }: { people: Person[]; view: "day" | "week" }) {
+  const rows = people[0]?.history[view] ?? [];
   return (
-    <div className="side hist" aria-label={view === "day" ? "Last 7 days" : "Last 7 weeks"}>
-      <div className="side-title">{view === "day" ? "Last 7 days" : "Last 7 weeks"}</div>
-      {items.map((it, i) => {
-        const last = i === items.length - 1;
-        const hit = goal > 0 && (it.done ?? 0) >= goal;
-        return (
-          <div key={it.date} className={`hrow${last ? " now" : ""}${hit ? " hit" : ""}`}>
-            <span className="hlabel">{label(it.date, view, last)}</span>
-            <span className="hbar"><span style={{ width: `${((it.done ?? 0) / max) * 100}%` }} /></span>
-            <span className="hnum">{it.done ?? "–"}</span>
-          </div>
-        );
-      })}
-    </div>
+    <section className="panel">
+      <h2 className="panel-title">{view === "day" ? "Last 7 days" : "Last 7 weeks"}</h2>
+      <table className="ptable">
+        <thead>
+          <tr><th />{people.map((p) => <th key={p.id}>{p.name}</th>)}</tr>
+        </thead>
+        <tbody>
+          {rows.map((r, i) => {
+            const last = i === rows.length - 1;
+            return (
+              <tr key={r.date} className={last ? "now" : ""}>
+                <th scope="row">{label(r.date, view, last)}</th>
+                {people.map((p) => {
+                  const it = p.history[view][i];
+                  const goal = p[view].goal;
+                  const hit = goal > 0 && (it?.done ?? 0) >= goal;
+                  return <td key={p.id} className={hit ? "hit" : ""}>{it?.done ?? "–"}</td>;
+                })}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </section>
   );
 }
 
-function Stats({ stats, view }: { stats: Person["stats"]; view: "day" | "week" }) {
-  const s = stats[view];
-  const unit = view === "day" ? "day" : "week";
+/** Everyone's all-time total and goal streaks. */
+function StatsPanel({ people, view }: { people: Person[]; view: "day" | "week" }) {
+  const unit = view === "day" ? "days" : "weeks";
+  const rows: [string, string, (p: Person) => string][] = [
+    ["All-time tasks", "", (p) => (p.stats.allTime ?? "–").toLocaleString()],
+    ["Current streak", unit, (p) => String(p.stats[view].current)],
+    ["Longest streak", unit, (p) => String(p.stats[view].longest)],
+  ];
   return (
-    <div className="side stats">
-      <div className="stat"><div className="snum">{stats.allTime ?? "–"}</div><div className="slabel">all-time tasks</div></div>
-      <div className="stat"><div className="snum">{plural(s.current, unit)}</div><div className="slabel">current streak</div></div>
-      <div className="stat"><div className="snum">{plural(s.longest, unit)}</div><div className="slabel">longest streak</div></div>
-    </div>
+    <section className="panel">
+      <h2 className="panel-title">Stats</h2>
+      <table className="ptable">
+        <thead>
+          <tr><th />{people.map((p) => <th key={p.id}>{p.name}</th>)}</tr>
+        </thead>
+        <tbody>
+          {rows.map(([name, sub, value]) => (
+            <tr key={name}>
+              <th scope="row">{name}{sub && <span className="unit">{sub}</span>}</th>
+              {people.map((p) => <td key={p.id}>{value(p)}</td>)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
   );
 }
 
@@ -221,7 +247,14 @@ export default function Home() {
       for (const row of rows.values()) {
         row.sort((a, b) => a.offsetLeft - b.offsetLeft);
         row.forEach((c, i) => {
-          next[c.dataset.pid!] = row.length < 2 ? "center" : i === 0 ? "left" : i === row.length - 1 ? "right" : "center";
+          let side: Side = row.length < 2 ? "center" : i === 0 ? "left" : i === row.length - 1 ? "right" : "center";
+                    // Keep it inside the board's own column, so it never covers the side panels or runs off screen.
+          const r = c.getBoundingClientRect();
+          const box = el.getBoundingClientRect();
+          const mid = r.left + r.width / 2;
+          if (side === "left" && mid - BUBBLE_MAX < Math.max(box.left, 8)) side = "center";
+          if (side === "right" && mid + BUBBLE_MAX > Math.min(box.right, window.innerWidth - 8)) side = "center";
+          next[c.dataset.pid!] = side;
         });
       }
       setSides((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
@@ -314,6 +347,8 @@ export default function Home() {
         <button className={view === "week" ? "on" : ""} onClick={() => setView("week")}>Week</button>
       </div>
 
+      <div className="layout">
+      <HistoryPanel people={people} view={view} />
       <div className="board" ref={boardRef}>
         {people.map((p) => {
           const s = p[view];
@@ -322,7 +357,6 @@ export default function Home() {
           const showBubble = Boolean(p.comment) || (p.me && adding);
           return (
             <div key={p.id} data-pid={p.id} className={`person${hit ? " hit" : ""}`}>
-              <History items={p.history[view]} goal={s.goal} view={view} />
               <div className="main">
                 <div className={`who${p.me ? " me" : ""}`}>
                   {showBubble && (
@@ -345,10 +379,11 @@ export default function Home() {
                 </div>
                 <div className="count">{s.done}<span className="goal"> / {s.goal}</span></div>
               </div>
-              <Stats stats={p.stats} view={view} />
             </div>
           );
         })}
+      </div>
+      <StatsPanel people={people} view={view} />
       </div>
 
       {menu && (
